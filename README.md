@@ -91,7 +91,7 @@ redistributable.
 **Packaging.**
 
 ```pwsh
-pwsh scripts/build-installer.ps1       # Windows: dist/Fire-<version>.exe (Inno Setup)
+pwsh scripts/build-installer.ps1       # Windows: dist/Fire-setup-windows-x64.exe (Inno Setup)
 ```
 
 ```sh

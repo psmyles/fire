@@ -32,6 +32,9 @@
 #ifndef MyUpdaterSource
   #error product.generated.iss did not define MyUpdaterSource — re-run scripts\build-installer.ps1
 #endif
+#ifndef MyOutputBase
+  #error product.generated.iss did not define MyOutputBase — re-run scripts\build-installer.ps1
+#endif
 #ifndef MyOutputDir
   #define MyOutputDir "dist"
 #endif
@@ -90,7 +93,9 @@ LicenseFile=..\LICENSE
 Compression=lzma2
 SolidCompression=yes
 OutputDir={#MyOutputDir}
-OutputBaseFilename={#MyAppName}-{#MyAppVersion}
+; product.json's update.asset without ".exe": the one name every release carries, which installed
+; copies update themselves from (fire-update).
+OutputBaseFilename={#MyOutputBase}
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

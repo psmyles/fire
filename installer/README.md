@@ -20,15 +20,15 @@ That script is the entry point — don't run `ISCC` on `fire.iss` directly. It:
 3. Builds `fire.exe`, `fire-cli.exe`, `fire_shellext.dll` (the Explorer thumbnail provider) and
    `fire-update.exe` (the updater) in release (`build.rs` reads the same `product.json`).
 4. Writes `installer/product.generated.iss` — the `#define`s `fire.iss` `#include`s (git-ignored).
-5. Compiles `fire.iss` with `ISCC` → **`dist/Fire-<version>.exe`**.
-6. Copies it to **`dist/Fire-setup-windows-x64.exe`** (`product.json`'s `update.asset`) and writes
-   its SHA-256 beside it, **`dist/Fire-setup-windows-x64.exe.sha256`**.
+5. Compiles `fire.iss` with `ISCC` → **`dist/Fire-setup-windows-x64.exe`**, named by
+   `product.json`'s `update.asset` so that every release carries it under the same name.
+6. Writes its SHA-256 beside it, **`dist/Fire-setup-windows-x64.exe.sha256`**.
 
 ## Releasing
 
-Upload all three to the GitHub release: `Fire-<version>.exe` for people downloading by hand, and
-`Fire-setup-windows-x64.exe` with its `.sha256` for installed copies, which update themselves from
-the latest release. Publish the release last (or create it as a draft and publish it once the
+Upload both to the GitHub release: `Fire-setup-windows-x64.exe` is the installer people download,
+and installed copies update themselves from it, checked against its `.sha256`. The version is in
+the release's tag, not the file's name. Publish the release last (or create it as a draft and publish it once the
 files are up): the updater takes whichever release GitHub calls latest, and a latest release
 without the asset is a failed update on every machine until it has one. A pre-release is never
 offered.

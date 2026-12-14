@@ -11,11 +11,10 @@
          Explorer thumbnail provider) and fire-update.exe (the updater) in release (build.rs reads
          the same product.json, so the binaries report its version and fire.exe embeds its values).
       4. Writes installer\product.generated.iss with #define directives for the Inno script.
-      5. Compiles installer\fire.iss with ISCC, emitting the setup .exe into dist\.
-      6. Copies it to the name every release carries for the updater (product.json's
-         update.asset, e.g. dist\Fire-setup-windows-x64.exe) and writes its SHA-256 beside it
-         (<asset>.sha256). Upload both to the GitHub release: installed copies of Fire update
-         themselves from them.
+      5. Compiles installer\fire.iss with ISCC into dist\, under the name every release carries
+         for the updater (product.json's update.asset, e.g. dist\Fire-setup-windows-x64.exe).
+      6. Writes its SHA-256 beside it (<asset>.sha256). Upload both to the GitHub release:
+         installed copies of Fire update themselves from them.
 
     Bump the version (or any field) in product.json, re-run this script, and it flows everywhere.
 
@@ -71,6 +70,9 @@ if (($names -notcontains 'update') -or
     throw "product.json is missing update.asset (the installer's name in every release)"
 }
 $ReleaseAsset = $product.update.asset
+# ISCC adds ".exe" to OutputBaseFilename itself.
+if (-not $ReleaseAsset.EndsWith('.exe')) { throw "product.json's update.asset must end in .exe: $ReleaseAsset" }
+$OutputBase = $ReleaseAsset.Substring(0, $ReleaseAsset.Length - 4)
 Write-Host "    $($product.productName) $($product.version) — $($product.publisher)"
 
 # --- 2. regenerate fire.ico from icon.png ------------------------------------
@@ -135,7 +137,8 @@ $lines = @(
     ("#define MyShellExtSource " + (ConvertTo-IssString $ShellExtPath)),
     ("#define MyUpdaterSource " + (ConvertTo-IssString $UpdaterPath)),
     ("#define MyIconSource "   + (ConvertTo-IssString $IconIco)),
-    ("#define MyOutputDir "    + (ConvertTo-IssString $DistDir))
+    ("#define MyOutputDir "    + (ConvertTo-IssString $DistDir)),
+    ("#define MyOutputBase "   + (ConvertTo-IssString $OutputBase))
 )
 Set-Content -LiteralPath $GeneratedIss -Value ($lines -join "`r`n") -Encoding utf8
 
@@ -159,22 +162,19 @@ Write-Step "Compiling installer\fire.iss"
 & $iscc $IssScript
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
 
-$setup = Join-Path $DistDir ("{0}-{1}.exe" -f $product.productName, $product.version)
+$setup = Join-Path $DistDir $ReleaseAsset
 if (-not (Test-Path $setup)) { throw "ISCC reported success but $setup is missing" }
 
-# --- 6. the updater's copy, and its SHA-256 ----------------------------------
+# --- 6. its SHA-256 ----------------------------------------------------------
 # Installed copies of Fire update themselves from the latest GitHub release (fire-update): they
 # download <update.asset> from it by that fixed name, and check it against <update.asset>.sha256
 # (sha256sum's format: "<hex>  <name>").
-Write-Step "Writing $ReleaseAsset and its .sha256"
-$asset = Join-Path $DistDir $ReleaseAsset
-Copy-Item -LiteralPath $setup -Destination $asset -Force
-$hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-$sums = "$asset.sha256"
+Write-Step "Writing $ReleaseAsset.sha256"
+$hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+$sums = "$setup.sha256"
 [IO.File]::WriteAllText($sums, "$hash  $ReleaseAsset`n")
 Write-Host "    $hash"
 
 Write-Host ""
 Write-Step "Done"
-Write-Host "    Installer: $setup" -ForegroundColor Green
-Write-Host "    For the GitHub release, also upload: $asset and $sums" -ForegroundColor Green
+Write-Host "    For the GitHub release, upload: $setup and $sums" -ForegroundColor Green
