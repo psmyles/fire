@@ -6,6 +6,11 @@
 //! installer runs the first after copying the files and the second on uninstall, so the registry
 //! logic exists once — in `fire_thumbs::registry`, which Settings ▸ Thumbnails also drives.
 //!
+//! `fire.exe --keep-thumbnails` registers again exactly the formats Fire provides now, for the
+//! `fire_shellext.dll` beside it. A silent install over an existing one runs it instead of
+//! `--set-thumbnails`: that is how Fire updates itself (app-update), and an update must keep what
+//! the artist chose in Settings ▸ Thumbnails rather than tick every format again.
+//!
 //! These are maintenance commands, not launches: they return before the instance socket, the GPU
 //! or a window exist, and their only output is the exit code — 0 done, 1 failed, 2 not understood.
 
@@ -22,6 +27,7 @@ pub fn run_command(args: &[OsString]) -> Option<i32> {
             None => 2,
         }),
         "--remove-thumbnails" => Some(report(registry::remove_all())),
+        "--keep-thumbnails" => Some(report(set_formats(&registry::enabled()))),
         _ => None,
     }
 }

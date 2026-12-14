@@ -38,10 +38,12 @@ Flags: `-SkipBuild` (reuse the existing `target/release/fire.exe` and `fire_shel
   install folder to the user's `Path` (`HKCU\Environment`, kept `REG_EXPAND_SZ`), and Setup
   broadcasts the change (`ChangesEnvironment`) so new terminals see it. Unticked on a reinstall, the
   folder comes off again; uninstall always takes it off. Nothing else in the value is touched.
-- **Every install starts from the defaults**, a fresh one and an upgrade alike: every association
-  and every thumbnail format ticked, fire-cli on the Path, no desktop shortcut. What the last
-  install picked, or what was changed in Settings since, is not carried over
-  (`UsePreviousTasks=no`); untick what you don't want each time.
+- **An upgrade starts from what the last install picked** (`UsePreviousTasks=yes`, Inno's
+  default, as in 3D Review and Launcher): its associations, fire-cli on the Path or not, the desktop
+  shortcut. A first install starts from the defaults: every association ticked, fire-cli on the
+  Path, no desktop shortcut. Fire updates itself by running Setup silently (app-update), where
+  nobody sees the ticks, so starting an upgrade from the defaults would quietly bring back every
+  association and Path entry the artist had turned off.
 - A wizard page to set Fire as the default viewer, with a checkbox **per format** plus an **"All
   supported image formats"** master toggle. All ticked by default.
 - For each selected format it writes (under `HKCU`): a per-format `Fire.<format>` ProgID (e.g.
@@ -63,8 +65,10 @@ Flags: `-SkipBuild` (reuse the existing `target/release/fire.exe` and `fire_shel
   Windows already thumbnails, every one pre-ticked. The installer does none of the registry work
   itself — it runs `fire.exe --set-thumbnails "<ids>"` after copying the files, and
   `fire.exe --remove-thumbnails` on uninstall, the same code Fire's Settings ▸ Thumbnails tab uses.
-  Whatever provider a format had before is saved and put back. An upgrade ticks every format
-  again, whatever is on now, and a silent install takes the same ticks without showing the page.
+  Whatever provider a format had before is saved and put back. An upgrade by hand ticks every
+  format again, whatever is on now. A silent install over an earlier Fire (an update) runs
+  `fire.exe --keep-thumbnails` instead, which registers again exactly the formats Fire provides
+  now, so what the artist chose in Settings ▸ Thumbnails stays.
 - The DLL is installed whatever is ticked, so formats can be switched on later from Settings.
   Explorer's thumbnail surrogate (`dllhost.exe`) can hold it open for a few minutes after use; an
   upgrade meets that through Setup's Restart Manager page, which offers to close it.

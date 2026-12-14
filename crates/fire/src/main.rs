@@ -62,8 +62,9 @@ fn main() {
         ttfp::ms_since_start()
     ));
 
-    // The installer's thumbnail registration (`--set-thumbnails`, `--remove-thumbnails`): a
-    // maintenance command rather than a launch, done before the instance socket or a window exist.
+    // The installer's thumbnail registration (`--set-thumbnails`, `--keep-thumbnails`,
+    // `--remove-thumbnails`): a maintenance command rather than a launch, done before the
+    // instance socket or a window exist.
     #[cfg(windows)]
     if let Some(code) = thumbnails::run_command(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
         std::process::exit(code);

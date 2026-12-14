@@ -73,9 +73,12 @@ ChangesAssociations=yes
 ; And to reload the environment once [Code] has changed the user's Path (the "addtopath" task), so
 ; a terminal opened after Setup finds fire-cli without signing out. The uninstaller does the same.
 ChangesEnvironment=yes
-; Every install starts from the defaults in [Tasks] — every association ticked, fire-cli on the
-; Path — not from what the last install picked.
-UsePreviousTasks=no
+; An install over an earlier one starts from what that one picked (associations, fire-cli on the
+; Path), as 3D Review's and Launcher's do; a first install from the defaults in [Tasks]. Fire updates
+; itself by running this Setup silently (app-update), where nobody sees the ticks: starting from
+; the defaults there would quietly bring back every association and Path entry the artist had
+; turned off. The thumbnails are kept the same way ([Run], ThumbnailArgs).
+UsePreviousTasks=yes
 WizardStyle=modern
 
 ; Fire's own MIT license, shown on the wizard's license page. Paths here are relative to this
@@ -492,9 +495,10 @@ Root: HKCU; Subkey: "Software\{#MyAppName}\Capabilities\FileAssociations"; Value
 
 [Run]
 ; Make Fire the thumbnail provider for exactly the ticked formats, and let go of the rest (putting
-; back whatever it had replaced). The registry work is fire.exe's own — the same code Settings ▸
-; Thumbnails runs — rather than a second copy in [Registry] here.
-Filename: "{app}\{#MyAppExe}"; Parameters: "--set-thumbnails ""{code:ThumbnailFormats}"""; StatusMsg: "Registering Explorer thumbnails..."; Flags: runhidden waituntilterminated
+; back whatever it had replaced) — or, installing silently over an earlier Fire (an update), for
+; exactly the formats it provides now (ThumbnailArgs). The registry work is fire.exe's own — the
+; same code Settings ▸ Thumbnails runs — rather than a second copy in [Registry] here.
+Filename: "{app}\{#MyAppExe}"; Parameters: "{code:ThumbnailArgs}"; StatusMsg: "Registering Explorer thumbnails..."; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -631,6 +635,18 @@ begin
         Result := Result + ',';
       Result := Result + ThumbFormats[I].Id;
     end;
+end;
+
+// fire.exe's thumbnail command. Installed silently over an earlier Fire — how Fire updates itself
+// (app-update) — nobody saw the Explorer Thumbnails page, whose boxes are all ticked: keep the
+// formats Fire provides now instead, which may be what the artist chose in Settings ▸ Thumbnails.
+// Otherwise exactly the ticked formats.
+function ThumbnailArgs(Param: String): String;
+begin
+  if WizardSilent and (WizardForm.PrevAppDir <> '') then
+    Result := '--keep-thumbnails'
+  else
+    Result := '--set-thumbnails "' + ThumbnailFormats('') + '"';
 end;
 
 procedure AddMemoSection(var Memo: String; Section, NewLine: String);
