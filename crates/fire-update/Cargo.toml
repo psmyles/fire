@@ -1,0 +1,21 @@
+[package]
+name = "fire-update"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# `fire-update.exe`, Fire's updater, installed beside fire.exe: app-update's updater with Fire's
+# identity (`APP`, from product.json). fire.exe starts it when it opens a window
+# (`fire_update::at_launch`); `fire-update` in a terminal, or Asset Check, runs it at once. A console
+# program: fire.exe starts it without a window. The package name is the exe's name, which build.rs
+# holds to product.json's `update.updater`.
+
+[dependencies]
+app-update.workspace = true
+
+[build-dependencies]
+# build.rs reads ../../product.json, the one place the product's metadata is edited.
+serde_json.workspace = true
+
+[lints]
+workspace = true

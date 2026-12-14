@@ -5,5 +5,9 @@
   "publisher": "Chandan Singh",
   "description": "Fast Image REview - a fast, native image viewer for Windows and macOS",
   "copyright": "Copyright (c) 2026 Chandan Singh",
-  "homepage": "https://github.com/psmyles/fire"
+  "homepage": "https://github.com/psmyles/fire",
+  "update": {
+    "asset": "Fire-setup-windows-x64.exe",
+    "updater": "fire-update.exe"
+  }
 }

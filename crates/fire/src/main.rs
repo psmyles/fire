@@ -107,6 +107,12 @@ fn main() {
         }
     };
 
+    // This launch runs the event loop (one that forwarded its file has returned above): start the
+    // updater (app-update, through fire-update). Off this thread, and the updater itself waits
+    // before doing anything, so it never competes with the first frame. Nothing on a dev build,
+    // off Windows, or where system.toml beside fire.exe turns updates off.
+    fire_update::at_launch();
+
     let mut event_loop_builder = EventLoop::<AppEvent>::with_user_event();
     // winit installs a default macOS menu bar of its own during `applicationDidFinishLaunching`,
     // which is *after* `main` gets to build one and would replace it wholesale. Turn it off so

@@ -87,6 +87,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 
 [[package]]
+name = "app-update"
+version = "0.1.0"
+source = "git+https://github.com/psmyles/app-update?tag=v0.1.0#93090f0d11aa76678557d640c9f7600cd787c86a"
+dependencies = [
+ "serde",
+ "sha2",
+ "toml 1.1.2+spec-1.1.0",
+]
+
+[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -697,6 +707,7 @@ dependencies = [
  "fire-decode",
  "fire-ipc",
  "fire-thumbs",
+ "fire-update",
  "interprocess",
  "libc",
  "muda",
@@ -813,6 +824,14 @@ dependencies = [
  "serde",
  "toml 0.8.23",
  "windows",
+]
+
+[[package]]
+name = "fire-update"
+version = "0.0.0"
+dependencies = [
+ "app-update",
+ "serde_json",
 ]
 
 [[package]]

@@ -6,6 +6,7 @@ members = [
     "crates/fire-cli",
     "crates/fire-thumbs",
     "crates/fire-shellext",
+    "crates/fire-update",
 ]
 # `vendor/sokol-rust` is a pinned upstream copy (D22), not our code, but it sits inside the
 # workspace directory and cargo makes any path dependency there a member automatically — which
@@ -149,6 +150,12 @@ fire-ipc = { path = "crates/fire-ipc" }
 # ones it uses, and `fire` turns PSD and HEIF on through its own default feature.
 fire-decode = { git = "https://github.com/psmyles/fire-decode", tag = "v0.2.0" }
 fire-thumbs = { path = "crates/fire-thumbs" }
+fire-update = { path = "crates/fire-update" }
+# Fire's silent background updates from its GitHub releases (Windows), shared with 3D Review and
+# Launcher: `fire-update.exe` beside fire.exe is its updater. Used by tag; to build against an
+# unreleased checkout, patch it for one command, as fire-decode is above:
+# `--config 'patch."https://github.com/psmyles/app-update".app-update.path="../app-update"'`.
+app-update = { git = "https://github.com/psmyles/app-update", tag = "v0.1.0" }
 
 # --- build deps ---
 cc = "1"
