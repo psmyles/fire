@@ -29,6 +29,9 @@
 #ifndef MyCliSource
   #error product.generated.iss did not define MyCliSource — re-run scripts\build-installer.ps1
 #endif
+#ifndef MyUpdaterSource
+  #error product.generated.iss did not define MyUpdaterSource — re-run scripts\build-installer.ps1
+#endif
 #ifndef MyOutputDir
   #define MyOutputDir "dist"
 #endif
@@ -99,12 +102,16 @@ Source: "{#MyExeSource}"; DestDir: "{app}"; DestName: "{#MyAppExe}"; Flags: igno
 ; surrogate (dllhost.exe), which can hold it open across an upgrade: Setup's Restart Manager
 ; support (CloseApplications, on by default, *.dll in its filter) finds that surrogate and offers to
 ; close it. `restartreplace` would not help — it needs admin rights, and this install has none.
+; (An update by fire-update meets none of this: it renames every installed file to .old first.)
 Source: "{#MyShellExtSource}"; DestDir: "{app}"; Flags: ignoreversion
 ; fire-cli.exe, Asset Check's image checker: a console program beside fire.exe, as review3d-cli.exe
 ; sits beside 3d-review.exe. The "addtopath" task puts this folder on the user's PATH so it can be
 ; typed in a terminal. Asset Check does not rely on that: its setup records where fire-cli is
 ; (.git/asset-check/tools.env), so the hook never depends on a PATH it doesn't control.
 Source: "{#MyCliSource}"; DestDir: "{app}"; Flags: ignoreversion
+; fire-update.exe, the updater (app-update): fire.exe starts it when it opens a window, and it
+; installs Fire's newer GitHub releases in the background by running this Setup silently.
+Source: "{#MyUpdaterSource}"; DestDir: "{app}"; Flags: ignoreversion
 
 ; --- license notices -----------------------------------------------------------------------
 ; fire.exe is statically linked, so the binary installed above contains code from ~160 other
@@ -505,6 +512,19 @@ Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; F
 ; Every format off, the provider class removed, the displaced providers restored. Runs before the
 ; files are deleted, so fire.exe is still there to do it.
 Filename: "{app}\{#MyAppExe}"; Parameters: "--remove-thumbnails"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveThumbnails"
+
+[UninstallDelete]
+; What fire.exe and fire-update write beside fire.exe, which Setup didn't install: this computer's
+; settings (system.toml), the updater's log, state, journal and lock, and the previous version's
+; files an update renamed to .old (or copied to .bak) that were still in use when it finished.
+Type: files; Name: "{app}\system.toml"
+Type: files; Name: "{app}\update.log"
+Type: files; Name: "{app}\update-state.txt"
+Type: files; Name: "{app}\update-journal.txt"
+Type: files; Name: "{app}\update.lock"
+Type: files; Name: "{app}\*.old"
+Type: files; Name: "{app}\*.bak"
+Type: files; Name: "{app}\licenses\*.old"
 
 [Code]
 type

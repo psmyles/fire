@@ -141,4 +141,4 @@ jobs:
 
       # Build only. Signing, notarization and the .dmg are the dev Mac's, not CI's (D11).
       - name: Build release binary
-        run: cargo build --locked -p fire -p fire-cli -p fire-shellext --release
+        run: cargo build --locked -p fire -p fire-cli -p fire-shellext -p fire-update --release
