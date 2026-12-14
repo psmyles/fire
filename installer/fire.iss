@@ -139,8 +139,8 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: deskto
 ; --- file associations: the headline option, one entry per format plus an "All" master ---
 ; The parent "assoc" is the "All supported image formats" toggle: checking it checks every
 ; child (Inno propagates a parent check to children), and individual formats can be toggled.
-; All ticked by default, on every install: UsePreviousTasks=no, so an upgrade offers every
-; format again rather than what was picked last time.
+; All ticked on a first install. An upgrade starts from what was picked last time
+; (UsePreviousTasks=yes, above).
 Name: "assoc";          Description: "All supported image formats"; GroupDescription: "Set {#MyAppName} as the default image viewer for:"
 Name: "assoc\png";      Description: "PNG image (.png)"
 Name: "assoc\jpeg";     Description: "JPEG image (.jpg, .jpeg, .jpe, .jfif)"
