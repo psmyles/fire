@@ -19,10 +19,19 @@
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
-/// The local socket every launch tries to bind (a named pipe on Windows, a Unix socket on macOS —
-/// the `interprocess` crate maps the one name onto both). The bind *is* the single-instance lock:
-/// whoever holds it is the owner and serves the others, who connect and forward their path.
-pub const SOCKET_NAME: &str = "fire.sock";
+/// The local socket every launch of Fire `version` tries to bind (a named pipe on Windows, a Unix
+/// socket on macOS — the `interprocess` crate maps the one name onto both), e.g.
+/// `fire-0.8.1.sock`. The bind *is* the single-instance lock: whoever holds it is the owner and
+/// serves the others, who connect and forward their path.
+///
+/// One name per version, because Fire updates itself while it runs (app-update): the new version
+/// is installed under the old one's open windows, and the next launch is the new version. Handing
+/// its file to the old copy would put the open in a process whose wire format and behaviour it
+/// can't vouch for, so it binds a name of its own instead and becomes the owner for its version.
+/// The old copy lives on until its windows close.
+pub fn socket_name(version: &str) -> String {
+    format!("fire-{version}.sock")
+}
 
 /// Protocol version byte, bumped on incompatible wire changes.
 pub const PROTOCOL_VERSION: u8 = 1;
@@ -298,5 +307,11 @@ mod tests {
             read_message(&mut cur),
             Err(ProtocolError::UnsupportedVersion(99))
         ));
+    }
+
+    #[test]
+    fn each_version_has_its_own_socket() {
+        assert_eq!(socket_name("0.8.1"), "fire-0.8.1.sock");
+        assert_ne!(socket_name("0.8.1"), socket_name("0.9.0"));
     }
 }

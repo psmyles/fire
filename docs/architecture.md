@@ -106,6 +106,12 @@ is nothing to keep resident.
 tries to bind the local instance socket, the first one wins and runs the loop, and every later one
 forwards its path to the owner and exits. There is no mutex - **the bind *is* the lock**.
 
+The socket is named for the version (`fire-0.8.1.sock`, `fire_ipc::socket_name`), so only launches
+of one version share a process. Fire updates itself while it runs (app-update installs the new
+version under the old one's open windows), and a new launch must not hand its file to an old copy
+whose wire format and behaviour it can't vouch for: it becomes the owner for its own version
+instead, and the old copy lives on until its windows close.
+
 Where a forwarded open lands is a user setting (`open-in` in the config), applied by the owner:
 
 - **`new-window` (default):** the open gets its own window in the same process.

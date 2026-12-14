@@ -18,9 +18,15 @@ use interprocess::local_socket::{
 };
 use winit::event_loop::EventLoopProxy;
 
-use fire_ipc::{read_message, SOCKET_NAME};
+use fire_ipc::read_message;
 
 use crate::app::AppEvent;
+
+/// This build's instance socket: only a Fire of the same version shares an instance
+/// ([`fire_ipc::socket_name`]).
+fn this_version_s_socket() -> String {
+    fire_ipc::socket_name(crate::product::VERSION)
+}
 
 /// The socket file's path, on the OSes where the socket *is* a file. `None` where the name lives
 /// in a kernel namespace instead (Windows named pipes, Linux abstract sockets) and there is no
@@ -36,7 +42,7 @@ pub fn socket_file_path() -> Option<std::path::PathBuf> {
     let dir = dirs::runtime_dir()
         .or_else(dirs::cache_dir)
         .unwrap_or_else(std::env::temp_dir);
-    Some(dir.join(SOCKET_NAME))
+    Some(dir.join(this_version_s_socket()))
 }
 
 /// Whether this OS's local-socket namespace is the *kernel's* — so the name disappears when its
@@ -55,7 +61,7 @@ fn namespace_is_the_kernel_s() -> bool {
 /// explicit socket file path.
 pub fn socket_name() -> io::Result<Name<'static>> {
     match socket_file_path() {
-        None => SOCKET_NAME.to_ns_name::<GenericNamespaced>(),
+        None => this_version_s_socket().to_ns_name::<GenericNamespaced>(),
         Some(path) => path.to_fs_name::<GenericFilePath>(),
     }
 }
