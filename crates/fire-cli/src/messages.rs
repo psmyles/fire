@@ -10,7 +10,7 @@
 //! needs words of its own ("an AVIF", "8 or 16", "3.0 MB") is worded here, under *Measures*.
 
 use asset_rules::results::Severity;
-use asset_rules::StageFrom;
+use asset_rules::rules::Mode;
 
 use crate::args::PROGRAM;
 
@@ -49,8 +49,11 @@ pub fn usage_staged_and_files() -> String {
     "--staged checks the staged images, so it takes no files and no --files-from".to_owned()
 }
 
-pub fn usage_rules_and_profile() -> String {
-    "--rules and --profile both say what to check against; give one of them".to_owned()
+pub fn usage_bad_value(option: &str, value: &str, allowed: &[&str]) -> String {
+    format!(
+        "{option} doesn't take \"{value}\"; it takes {}",
+        allowed.join(", ")
+    )
 }
 
 pub fn usage_info_no_files() -> String {
@@ -91,37 +94,40 @@ pub fn help() -> String {
 {PROGRAM}: checks images against Asset Check's rules, with Fire's decoder.
 
 Usage:
-  {PROGRAM} check <files>... [--rules <rules.json> | --profile <file>] [--results <file>]
-  {PROGRAM} check --staged [--rules <rules.json> | --profile <file>] [--results <file>]
-  {PROGRAM} check --files-from <list> [--rules <rules.json> | --profile <file>] [--results <file>]
+  {PROGRAM} check <files>... [--rules <rules.json>] [--results <file>]
+  {PROGRAM} check --staged [--rules <rules.json>] [--results <file>]
+  {PROGRAM} check --files-from <list> [--rules <rules.json>] [--results <file>]
   {PROGRAM} info <files>...
   {PROGRAM} rules check <rules.json>
   {PROGRAM} rules explain <files>... --rules <rules.json>
   {PROGRAM} rules catalog
   {PROGRAM} --version | --help
 
+Every command also takes --progress-bar auto|on|off. {PROGRAM} says each image on its own line
+and draws no bar.
+
 check
   Checks each image and prints what it found.
-  --rules <rules.json>   Asset Check's rules: each image's profile and stage come from its name,
-                         its folder and the branch.
-  --profile <file>       One texture rules file for every image.
-                         With neither, Fire's built-in defaults apply.
+  --rules <rules.json>   Asset Check's rules: each image's category and type, and so its
+                         settings, come from its extension, name and folder. Without them,
+                         Fire's defaults apply.
   --staged               The images staged for the next commit, as staged, in the repository the
                          current folder is in. Results are cached.
   --files-from <list>    A file listing images, one per line.
-  --results <file>       Writes Asset Check's results (asset-check.results v1) to this file.
+  --results <file>       Writes Asset Check's results (asset-check.results version 2) to this
+                         file.
 
 info
   Prints what Fire's decoder sees in each image.
 
 rules
-  check     Lists the problems in a rules.json.
-  explain   Says which type, profile, stage and rules file apply to each file, and why.
-  catalog   Prints every rule {PROGRAM} checks, with its settings, defaults and texts, as JSON
-            (asset-rules' catalog format), for Rule Editor.
+  check     Lists the problems in the rules: rules.json and its category files.
+  explain   Says how each file is checked: its category, its type and why, and its mode.
+  catalog   Prints the category {PROGRAM} provides and every rule it checks, with their settings,
+            defaults and texts, as JSON (asset-rules' catalog format 2), for Lookout.
 
 Exit status: 0 when nothing at warning level or worse was found, 1 when something was found or a
-file couldn't be checked, 2 when the command line couldn't be followed.
+file couldn't be checked, 2 when the command line or the rules are wrong.
 "
     )
 }
@@ -130,10 +136,6 @@ file couldn't be checked, 2 when the command line couldn't be followed.
 
 pub fn check_start_rules(count: usize, rules: &str) -> String {
     format!("Checking {} against {rules}", images(count))
-}
-
-pub fn check_start_profile(count: usize, profile: &str) -> String {
-    format!("Checking {} against {profile}", images(count))
 }
 
 pub fn check_start_defaults(count: usize) -> String {
@@ -148,15 +150,48 @@ pub fn heading(index: usize, count: usize, label: &str) -> String {
     format!("[{index}/{count}] {label}")
 }
 
-/// How a file was resolved: `Checked as Prop texture (prop-texture), production stage, from the branch`.
-pub fn checked_as(label: &str, id: &str, stage: &str, from: StageFrom) -> String {
-    let from = match from {
-        StageFrom::Branch => "from the branch",
-        StageFrom::Profile => "the profile's own",
-        StageFrom::Project => "the project's",
-        StageFrom::Asset => "the asset's own",
+/// How the rules sorted a file: `Checked as Normal map: name ends with "_N"`, with its mode when
+/// it's Enforce.
+pub fn checked_as(kind: &str, why: &[String], mode: Mode) -> String {
+    let enforced = match mode {
+        Mode::Enforce => " (Enforce: an error stops the commit)",
+        Mode::Advise => "",
     };
-    format!("Checked as {label} ({id}), {stage} stage, {from}")
+    if why.is_empty() {
+        format!("Checked as {kind}{enforced}")
+    } else {
+        format!("Checked as {kind}{enforced}: {}", why.join("; "))
+    }
+}
+
+/// A file no type took: it gets its category's defaults.
+pub fn checked_defaults(category: &str, mode: Mode) -> String {
+    let enforced = match mode {
+        Mode::Enforce => " (Enforce: an error stops the commit)",
+        Mode::Advise => "",
+    };
+    format!("No type takes it, so {category}' defaults apply{enforced}")
+}
+
+/// A category's name as the catalog gives it ("Textures"), or its ID.
+pub fn category_name(id: &str) -> String {
+    crate::rules::catalog()
+        .category(id)
+        .map_or_else(|| id.to_owned(), |category| category.name.clone())
+}
+
+/// What a file no type takes is checked against: "Textures' defaults".
+pub fn category_defaults(id: &str) -> String {
+    format!("{}' defaults", category_name(id))
+}
+
+/// Later types whose conditions also hold.
+pub fn also_meets(types: &[String]) -> String {
+    let types = match types {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => types.join(""),
+    };
+    format!("It also meets {types}, but the first type wins.")
 }
 
 pub fn from_cache() -> String {
@@ -234,31 +269,6 @@ pub fn rules_unreadable(path: &str, error: &str) -> String {
     format!("Can't use the rules {path}: {error}")
 }
 
-pub fn profile_unreadable(path: &str, reason: &str) -> String {
-    format!("Can't read the texture rules {path}: {reason}")
-}
-
-pub fn profile_version(found: u64, supported: u64) -> String {
-    format!(
-        "it is version {found}, but this {PROGRAM} reads version {supported}; it may need updating"
-    )
-}
-
-pub fn profile_no_version() -> String {
-    "it has no \"version\"; texture rules files say \"version\": 1".to_owned()
-}
-
-/// Heads the lines saying what a texture rules file sets that this tool can't use.
-pub fn passed_over(file: &str) -> String {
-    format!(
-        "{file}: {PROGRAM} passes over what it can't use here, and goes by the defaults instead:"
-    )
-}
-
-pub fn no_rules_file(profile: &str, stage: &str) -> String {
-    format!("the profile \"{profile}\" has no rules file for the {stage} stage, and no \"*\" file")
-}
-
 pub fn staged_failed(error: &str) -> String {
     format!("Can't list the staged files: {error}")
 }
@@ -275,23 +285,25 @@ pub fn results_failed(path: &str, error: &str) -> String {
     format!("Can't write the results to {path}: {error}")
 }
 
-pub fn left_out_ignored() -> String {
-    "left out: no type in the rules has its extension".to_owned()
+pub fn left_out_no_category() -> String {
+    "left out: no category in the rules takes its extension".to_owned()
 }
 
-pub fn left_out_other_tool(kind: &str, tool: &str) -> String {
-    format!("left out: it is a {kind} file, which {tool} checks")
+pub fn left_out_other_tool(category: &str, checker: &str) -> String {
+    format!("left out: it's in {category}, which {checker} checks")
 }
 
 pub fn left_out_not_in_check() -> String {
-    "left out: it isn't in the paths the rules check (\"check\")".to_owned()
+    "left out: it isn't in the paths the rules check (Check)".to_owned()
 }
 
-pub fn left_out_skipped(label: Option<&str>) -> String {
-    match label {
-        Some(label) => format!("left out: the rules skip it ({label})"),
-        None => "left out: the rules skip it".to_owned(),
-    }
+pub fn left_out_skipped(label: &str) -> String {
+    format!("left out: the rules skip it ({label})")
+}
+
+/// Heads the errors that make the rules unusable.
+pub fn rules_refused(path: &str) -> String {
+    format!("Can't use the rules {path}: they have errors, so nothing was checked.")
 }
 
 pub fn not_a_file() -> String {
@@ -300,22 +312,6 @@ pub fn not_a_file() -> String {
 
 pub fn defaults_name() -> String {
     "Fire's defaults".to_owned()
-}
-
-// --- rules check ------------------------------------------------------------------------------
-
-pub fn rules_check_clean(file: &str) -> String {
-    format!("{file}: no problems.")
-}
-
-pub fn rules_check_problems(file: &str, errors: usize, warnings: usize) -> String {
-    let count =
-        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    format!(
-        "{file}: {}, {}.",
-        count(errors, "error", "errors"),
-        count(warnings, "warning", "warnings")
-    )
 }
 
 // --- info -------------------------------------------------------------------------------------

@@ -1,10 +1,10 @@
-//! `fire-cli`: Asset Check's image checker (AC12). A console program installed beside Fire's
-//! viewer. It checks images against a technical artist's rules with fire-decode, Fire's own
-//! decoder, and writes what it found in Asset Check's results format.
+//! `fire-cli`: Asset Check's texture checker. A console program installed beside Fire's viewer.
+//! It checks images against a technical artist's rules with fire-decode, Fire's own decoder, and
+//! writes what it found in Asset Check's results format.
 //!
-//! Exit status, as `review3d-cli`'s (AC10): 0 when nothing at warning level or worse was found,
-//! 1 when something was found or a file couldn't be checked, 2 when the command line couldn't be
-//! followed. A refused command line runs nothing and writes no results; results an earlier run
+//! Exit status, as every checker's (Lookout's docs/CHECKERS.md): 0 when nothing at warning level
+//! or worse was found, 1 when something was found or a file couldn't be checked, 2 when the
+//! command line or the rules are wrong. A refused command line runs nothing and writes no results; results an earlier run
 //! left at its `--results` path are removed all the same, so after any run the file is this run's
 //! or is not there.
 
@@ -31,7 +31,7 @@ use asset_rules::results::ToolInfo;
 
 use crate::args::{Parsed, PROGRAM};
 
-/// This tool, as results and `rules.json`'s `requires` name it.
+/// This tool, as results, category files and `requires` name it.
 pub fn tool() -> ToolInfo {
     ToolInfo {
         name: PROGRAM.to_owned(),
@@ -51,26 +51,22 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let ok = match parsed {
+    let code = match parsed {
         Parsed::Help => {
             console::say(messages::help().trim_end());
-            true
+            0
         }
         Parsed::Version => {
             console::say(&messages::version(env!("FIRE_VERSION")));
-            true
+            0
         }
         Parsed::Check(args) => check::run(&args),
-        Parsed::Info(files) => info::run(&files),
+        Parsed::Info(files) => u8::from(!info::run(&files)),
         Parsed::RulesCheck(rules) => rules_cmd::check(&rules),
         Parsed::RulesExplain { rules, files } => rules_cmd::explain(&rules, &files),
         Parsed::RulesCatalog => rules_cmd::catalog(),
     };
-    if ok {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
-    }
+    ExitCode::from(code)
 }
 
 /// Plain lines: results to standard output, problems to standard error, each a whole line.

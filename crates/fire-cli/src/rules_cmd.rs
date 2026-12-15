@@ -1,87 +1,74 @@
 //! `fire-cli rules check`, `rules explain` and `rules catalog`: Asset Check's commands for the
-//! technical artist who writes `rules.json` and the rules files (AC9).
+//! technical artist who writes the rules (`rules.json` and its category files).
 //!
-//! `check` and `explain` are asset-rules' own, so `review3d-cli`'s `rules` commands say the same
-//! thing about the same file. `check` lists the problems in a configuration, and in the texture
-//! rules files it names, read against this tool's catalog (review3d-cli checks the model rules
-//! files); `explain` says which type, profile, stage and rules file apply to a file, and why. `check` exits 1 on any problem,
-//! warnings included, as every Asset Check exit status does (AC10), so a CI step that runs it stops
-//! on one. `catalog` prints this tool's rules catalog, which Rule Editor reads.
+//! `check` and `explain` are asset-rules' own, so every checker's `rules` commands say the same
+//! thing about the same rules and the same file. `check` lists the problems in the rules, reading
+//! the categories fire-cli checks against its catalog, and exits 2 on an error and 1 on a warning
+//! (Lookout's docs/CHECKERS.md), so a CI step that runs it stops on either. `explain` says how a
+//! file is checked: its category, its type and why, and its mode. `catalog` prints this tool's
+//! catalog, which Lookout reads.
 
 use std::path::{Path, PathBuf};
 
 use asset_rules::git::Repo;
-use asset_rules::{Context, Level, Rules, RulesError};
+use asset_rules::rules::{check_exit_code, check_report, LoadError, NoProperties, RulesRepo};
+use asset_rules::Context;
 
 use crate::console::{say, warn};
 use crate::messages as m;
 use crate::tool;
 
-/// Loads `path`, saying why when it can't be loaded and, for a `rules.json` too new for this
-/// tool, what to update.
-pub fn load(path: &Path) -> Result<Rules, String> {
-    Rules::load(path).map_err(|error| load_problem(path, &error))
+/// Loads the rules at `path`, saying why when they can't be loaded and, for rules too new for
+/// this tool, what to update.
+pub fn load(path: &Path) -> Result<RulesRepo, String> {
+    RulesRepo::load(path).map_err(|error| load_problem(path, &error))
 }
 
-/// Why the `rules.json` at `path` couldn't be loaded, and what to update if it is too new.
-pub fn load_problem(path: &Path, error: &RulesError) -> String {
-    let mut problem = m::rules_unreadable(&path.display().to_string(), &error.to_string());
+/// Why the rules at `path` couldn't be loaded, and what to update if they're too new.
+pub fn load_problem(path: &Path, error: &LoadError) -> String {
+    let mut problem = m::rules_unreadable(&path.display().to_string(), &error.error.to_string());
     if let Some(finding) = error.too_old(&tool()) {
         problem = format!("{problem}\n{}\n{}", finding.what, finding.how);
     }
     problem
 }
 
-/// `rules check`: `true` when the configuration, and the texture rules files it names, have no
-/// problems.
-pub fn check(path: &Path) -> bool {
+/// `rules check`: the exit code.
+pub fn check(path: &Path) -> u8 {
     let rules = match load(path) {
         Ok(rules) => rules,
         Err(problem) => {
             warn(&problem);
-            return false;
+            return 2;
         }
     };
-    let mut problems = rules.check();
-    problems.extend(rules.check_rules_files(crate::rules::catalog()));
-    for problem in &problems {
-        say(&problem.to_string());
-    }
-    let too_old = rules.too_old(&tool());
-    if let Some(finding) = &too_old {
+    let problems = rules.problems(&[crate::rules::catalog()]);
+    say(check_report(&problems).trim_end());
+    let mut code = check_exit_code(&problems);
+    if let Some(finding) = rules.too_old(&tool()) {
         say(&finding.what);
         say(&finding.how);
+        code = code.max(1);
     }
-    let errors = problems
-        .iter()
-        .filter(|problem| problem.level() == Level::Error)
-        .count();
-    let warnings = problems.len() - errors + usize::from(too_old.is_some());
-    let file = path.display().to_string();
-    if errors + warnings == 0 {
-        say(&m::rules_check_clean(&file));
-        true
-    } else {
-        say(&m::rules_check_problems(&file, errors, warnings));
-        false
-    }
+    code
 }
 
-/// `rules catalog`: every rule this tool checks, as JSON, with this tool's version.
-pub fn catalog() -> bool {
+/// `rules catalog`: the category this tool provides and every rule it checks, as JSON, with this
+/// tool's version.
+pub fn catalog() -> u8 {
     say(crate::rules::catalog()
         .to_json(env!("FIRE_VERSION"))
         .trim_end());
-    true
+    0
 }
 
-/// `rules explain`: always `true` once the rules load.
-pub fn explain(path: &Path, files: &[PathBuf]) -> bool {
+/// `rules explain`: 0 once the rules load.
+pub fn explain(path: &Path, files: &[PathBuf]) -> u8 {
     let rules = match load(path) {
         Ok(rules) => rules,
         Err(problem) => {
             warn(&problem);
-            return false;
+            return 2;
         }
     };
     let ctx = context();
@@ -90,13 +77,14 @@ pub fn explain(path: &Path, files: &[PathBuf]) -> bool {
             say("");
         }
         let absolute = std::path::absolute(file).unwrap_or_else(|_| file.clone());
-        say(asset_rules::explain(&rules, &ctx, &absolute).trim_end());
+        let text = asset_rules::rules::explain(&rules, &ctx, &absolute, &mut NoProperties);
+        say(text.trim_end());
     }
-    true
+    0
 }
 
-/// The repository the current folder is in, for the paths profiles match and the branch the
-/// stage can come from. Outside one there is no branch, and only profiles without `paths` match.
+/// The repository the current folder is in, for the paths files are matched by. Outside one,
+/// the current folder stands for the project's root.
 pub fn context() -> Context {
     Repo::discover(Path::new("."))
         .and_then(|repo| repo.context())

@@ -1,7 +1,7 @@
 //! The command line.
 //!
-//! review3d-cli's contract, so a tool that drives one drives the other the same way: long options
-//! only, no prompts, no standard input. A value is written `--name value` or `--name=value`, and an
+//! Every checker's contract (Lookout's docs/CHECKERS.md), so a tool that drives one drives the
+//! others the same way: long options only, no prompts, no standard input. A value is written `--name value` or `--name=value`, and an
 //! empty value is the same as leaving the option out, so a form can always pass every option. `--`
 //! ends the options. Relative paths resolve against the working folder.
 
@@ -10,12 +10,12 @@ use std::path::PathBuf;
 
 use crate::messages as m;
 
-/// This tool, as results, `rules.json`'s `requires` and the messages name it.
+/// This tool, as results, category files, `requires` and the messages name it.
 pub const PROGRAM: &str = "fire-cli";
 
 pub const RULES: &str = "--rules";
-pub const PROFILE: &str = "--profile";
 pub const RESULTS: &str = "--results";
+pub const PROGRESS_BAR: &str = "--progress-bar";
 pub const FILES_FROM: &str = "--files-from";
 pub const STAGED: &str = "--staged";
 const HELP: &str = "--help";
@@ -49,25 +49,29 @@ pub struct CheckArgs {
 /// What each image is checked against.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Judge {
-    /// `--rules`: Asset Check's `rules.json`, which picks each image's profile and stage.
+    /// `--rules`: Asset Check's `rules.json`, whose category files give each image its type and
+    /// settings.
     Rules(PathBuf),
-    /// `--profile`: one texture rules file for every image.
-    Profile(PathBuf),
-    /// Neither: the built-in defaults.
+    /// No rules: the catalog's defaults.
     Defaults,
 }
 
-/// Which options a command takes, and whether each takes a value.
+/// Which options a command takes, and whether each takes a value. Every command takes
+/// `--progress-bar`, as every checker's does; fire-cli says each image on its own line, so it
+/// draws no bar whatever it's given.
 const CHECK_OPTIONS: &[(&str, bool)] = &[
     (RULES, true),
-    (PROFILE, true),
     (RESULTS, true),
     (FILES_FROM, true),
     (STAGED, false),
+    (PROGRESS_BAR, true),
     (HELP, false),
 ];
-const INFO_OPTIONS: &[(&str, bool)] = &[(HELP, false)];
-const RULES_OPTIONS: &[(&str, bool)] = &[(RULES, true), (HELP, false)];
+const INFO_OPTIONS: &[(&str, bool)] = &[(PROGRESS_BAR, true), (HELP, false)];
+const RULES_OPTIONS: &[(&str, bool)] = &[(RULES, true), (PROGRESS_BAR, true), (HELP, false)];
+
+/// The values `--progress-bar` takes.
+const PROGRESS_BAR_VALUES: &[&str] = &["auto", "on", "off"];
 
 /// The options and words given to one command.
 #[derive(Default)]
@@ -136,11 +140,9 @@ fn check(given: Given) -> Result<Parsed, String> {
     if given.words.is_empty() && !staged && files_from.is_none() {
         return Err(m::usage_no_files());
     }
-    let judge = match (given.path(RULES), given.path(PROFILE)) {
-        (Some(_), Some(_)) => return Err(m::usage_rules_and_profile()),
-        (Some(rules), None) => Judge::Rules(rules),
-        (None, Some(profile)) => Judge::Profile(profile),
-        (None, None) => Judge::Defaults,
+    let judge = match given.path(RULES) {
+        Some(rules) => Judge::Rules(rules),
+        None => Judge::Defaults,
     };
     Ok(Parsed::Check(CheckArgs {
         files: given.paths(),
@@ -226,6 +228,12 @@ fn scan(
                 _ => return Err(m::usage_missing_value(option)),
             },
         };
+        if option == PROGRESS_BAR && !value.is_empty() {
+            let text = value.to_string_lossy();
+            if !PROGRESS_BAR_VALUES.contains(&text.as_ref()) {
+                return Err(m::usage_bad_value(option, &text, PROGRESS_BAR_VALUES));
+            }
+        }
         given.values.retain(|(name, _)| *name != option);
         if !value.is_empty() {
             given.values.push((option, value));
@@ -293,7 +301,7 @@ mod tests {
 
     #[test]
     fn staged_and_files_from_name_the_images_themselves() {
-        assert!(check_line("check --staged --profile p.json").staged);
+        assert!(check_line("check --staged --progress-bar off").staged);
         assert_eq!(
             check_line("check --files-from list.txt").files_from,
             Some(PathBuf::from("list.txt"))
@@ -309,7 +317,8 @@ mod tests {
             "check",
             "check --staged a.png",
             "check --staged --files-from l.txt",
-            "check a.png --rules r.json --profile p.json",
+            "check a.png --profile p.json",
+            "check a.png --progress-bar sometimes",
             "check a.png --bogus",
             "check a.png --rules",
             "check a.png --staged=yes",

@@ -21,15 +21,15 @@ pub fn evaluate(facts: &Facts, profile: &Profile) -> Vec<Finding> {
     let mut out: Vec<(RuleId, Finding)> = Vec::new();
     for rule in RuleId::ALL {
         let settings = profile.rule(rule);
-        if !settings.enabled {
+        let Some(severity) = crate::profile::severity(settings) else {
             continue;
-        }
+        };
         for (what, measured, limit) in measure(rule, facts, settings) {
             debug_assert_eq!(what.rule(), rule, "a check hands its own rule's texts");
             let texts = what.texts(None, settings);
             let mut finding = Finding::new(
                 rule.id(),
-                settings.severity,
+                severity,
                 texts.title,
                 texts.what,
                 texts.why,
@@ -311,9 +311,41 @@ mod tests {
         }
     }
 
+    /// The catalog's defaults, with the rules `rules` lists (rule ID to `severity`, `params` and
+    /// `note`) switched on: at the severity given, else the catalog's.
     fn profile(rules: &str) -> Profile {
-        let json = format!(r#"{{ "version": 1, "profile": {{ "rules": {rules} }} }}"#);
-        Profile::from_json(&json, "test", &mut Vec::new()).unwrap()
+        use asset_rules::rules::{EffectiveSetting, SettingSeverity};
+        let entries: Map<String, Value> = serde_json::from_str(rules).unwrap();
+        let settings: Vec<(String, EffectiveSetting)> = RuleId::ALL
+            .iter()
+            .map(|rule| {
+                let defaults = rule.rule().defaults(None);
+                let mut setting = EffectiveSetting {
+                    severity: defaults.severity,
+                    params: defaults.params.into_iter().collect(),
+                    note: None,
+                };
+                if let Some(entry) = entries.get(rule.id()) {
+                    setting.severity = entry
+                        .get("severity")
+                        .and_then(Value::as_str)
+                        .and_then(SettingSeverity::parse)
+                        .unwrap_or(rule.rule().default.severity.into());
+                    for (key, value) in entry
+                        .get("params")
+                        .and_then(Value::as_object)
+                        .into_iter()
+                        .flatten()
+                    {
+                        setting.params.retain(|(k, _)| k != key);
+                        setting.params.push((key.clone(), value.clone()));
+                    }
+                    setting.note = entry.get("note").and_then(Value::as_str).map(str::to_owned);
+                }
+                (rule.id().to_owned(), setting)
+            })
+            .collect();
+        Profile::for_file("test".to_owned(), &settings)
     }
 
     fn rules_found(facts: &Facts, rules: &str) -> Vec<String> {

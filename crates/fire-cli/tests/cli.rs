@@ -2,15 +2,17 @@
 //!
 //! Every fixture is written in code rather than committed: an image with an unused alpha channel,
 //! a 16-bit one, one with a Display P3 profile, one with a generator's text chunk, a WebP, and a
-//! PSD saved without a merged image. `--staged` runs in a temporary git repository with the
-//! rules inside it.
+//! PSD saved without a merged image. The rules are written in code too, from fire-cli's own
+//! catalog. `--staged` runs in a temporary git repository with the rules inside it.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use asset_rules::catalog::Catalog;
 use asset_rules::results::{Results, Severity, Status};
-use asset_rules::StageFrom;
+use asset_rules::rules::Mode;
+use serde_json::{json, Map, Value};
 
 // --- running it ---------------------------------------------------------------------------------
 
@@ -220,6 +222,80 @@ fn psd_without_merged_image() -> Vec<u8> {
     b
 }
 
+// --- rules ----------------------------------------------------------------------------------------
+
+/// fire-cli's own catalog, as it was built with.
+fn catalog() -> Catalog {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules-catalog.toml");
+    Catalog::from_toml(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// A textures category file: every rule at the catalog's default, with `changes` (rule ID to a
+/// setting) over them, and `types`.
+fn textures(changes: Value, types: Value) -> Value {
+    let mut defaults = Map::new();
+    for (id, setting) in catalog().starting_defaults("textures", None) {
+        let params: Map<String, Value> = setting.params.into_iter().collect();
+        let mut entry = json!({ "severity": setting.severity.unwrap().as_str() });
+        if !params.is_empty() {
+            entry["params"] = Value::Object(params);
+        }
+        defaults.insert(id, entry);
+    }
+    for (id, change) in changes.as_object().unwrap() {
+        let entry = defaults
+            .get_mut(id)
+            .unwrap_or_else(|| panic!("no rule {id}"));
+        for (key, value) in change.as_object().unwrap() {
+            if key == "params" {
+                for (param, value) in value.as_object().unwrap() {
+                    entry["params"][param] = value.clone();
+                }
+            } else {
+                entry[key] = value.clone();
+            }
+        }
+    }
+    json!({
+        "version": 3, "category": "textures", "checker": "fire-cli",
+        "formats": ["png", "tga", "psd", "webp"],
+        "defaults": defaults,
+        "types": types
+    })
+}
+
+/// Writes rules into `dir/rules`: `rules.json` checking `check`, with `skip`, and the textures
+/// category file `textures`, and a models one for review3d-cli.
+fn write_rules(dir: &TempDir, check: &[&str], skip: Value, textures: &Value) {
+    let rules = json!({
+        "version": 3, "mode": "advise", "check": check, "skip": skip,
+        "requires": { "fire-cli": env!("FIRE_VERSION") },
+        "categories": ["textures", "models"]
+    });
+    dir.write("rules/rules.json", rules.to_string().as_bytes());
+    dir.write(
+        "rules/categories/textures.json",
+        textures.to_string().as_bytes(),
+    );
+    let models = json!({
+        "version": 3, "category": "models", "checker": "review3d-cli", "formats": ["fbx"],
+        "defaults": {}, "types": []
+    });
+    dir.write(
+        "rules/categories/models.json",
+        models.to_string().as_bytes(),
+    );
+}
+
+/// One type that takes every PNG: "Prop texture".
+fn every_png(name: &str, changes: Value) -> Value {
+    json!([{
+        "name": name,
+        "conditions": [{ "attribute": "extension", "operator": "in", "values": ["png"] }],
+        "changes": changes
+    }])
+}
+
 // --- the tests ----------------------------------------------------------------------------------
 
 /// With no rules given, only what Unity gets wrong whatever the team's policy is reported: a
@@ -247,8 +323,9 @@ fn the_defaults_report_what_unity_gets_wrong() {
     assert_eq!(results.tool.name, "fire-cli");
     assert_eq!(results.files.len(), files.len());
     let clean = entry(&results, "clean.png");
-    assert_eq!(clean.kind.as_deref(), Some("texture"));
-    assert_eq!(clean.profile.as_deref(), Some("default"));
+    assert_eq!(clean.category.as_deref(), Some("textures"));
+    assert_eq!(clean.kind, None);
+    assert_eq!(clean.mode, Some(Mode::Advise));
     assert_eq!(clean.status, Status::Checked);
     assert!(clean.findings.is_empty());
 
@@ -268,9 +345,9 @@ fn the_defaults_report_what_unity_gets_wrong() {
     assert_eq!(rules_of(&results, "flat.psd"), ["texture.psd_composite"]);
 }
 
-/// A texture rules file turns rules on, sets their limits, and carries the technical artist's note.
+/// A type's changes turn rules on, set their limits, and carry the technical artist's note.
 #[test]
-fn a_profile_turns_rules_on() {
+fn a_types_changes_turn_rules_on() {
     let dir = TempDir::new();
     dir.write("opaque.png", &opaque_rgba8(64, 64));
     dir.write("deep.png", &rgb16(16, 16));
@@ -278,16 +355,18 @@ fn a_profile_turns_rules_on() {
         "ai.png",
         &with_text(&rgb8(16, 16), "parameters", "a crate, steps: 20"),
     );
-    dir.write(
-        "prop.json",
-        br#"{ "version": 1, "generator": "hand-written",
-              "profile": { "name": "Prop texture", "rules": {
-                "texture.max_size": { "severity": "error", "params": { "max": 32 },
-                                      "note": "Quest budget for props." },
-                "texture.unused_alpha": {},
-                "texture.bit_depth": {},
-                "texture.generation_metadata": { "severity": "error" }
-              } } }"#,
+    let changes = json!({
+        "texture.max_size": { "severity": "error", "params": { "max": 32 },
+                              "note": "Quest budget for props." },
+        "texture.unused_alpha": { "severity": "warning" },
+        "texture.bit_depth": { "severity": "warning" },
+        "texture.generation_metadata": { "severity": "error" }
+    });
+    write_rules(
+        &dir,
+        &["**"],
+        json!([]),
+        &textures(json!({}), every_png("Prop texture", changes)),
     );
     let output = fire_cli(
         dir.path(),
@@ -296,13 +375,13 @@ fn a_profile_turns_rules_on() {
             "opaque.png",
             "deep.png",
             "ai.png",
-            "--profile",
-            "prop.json",
+            "--rules",
+            "rules/rules.json",
             "--results",
             "r.json",
         ],
     );
-    assert_eq!(code(&output), 1);
+    assert_eq!(code(&output), 1, "{}", stdout(&output));
     let results = Results::read(&dir.path().join("r.json")).unwrap();
     assert_eq!(
         rules_of(&results, "opaque.png"),
@@ -315,7 +394,8 @@ fn a_profile_turns_rules_on() {
     );
 
     let opaque = entry(&results, "opaque.png");
-    assert_eq!(opaque.profile_label.as_deref(), Some("Prop texture"));
+    assert_eq!(opaque.kind.as_deref(), Some("Prop texture"));
+    assert_eq!(opaque.matched[0].describe(), "extension is one of \"png\"");
     let max_size = &opaque.findings[0];
     assert_eq!(max_size.note.as_deref(), Some("Quest budget for props."));
     assert_eq!(
@@ -326,41 +406,51 @@ fn a_profile_turns_rules_on() {
         .what
         .contains("\"parameters\""));
 
-    // What the console says: the finding, then how to fix it.
+    // What the console says: the type and why, the finding, then how to fix it.
     let out = stdout(&output);
+    assert!(
+        out.contains("Checked as Prop texture: extension is one of \"png\""),
+        "{out}"
+    );
     assert!(out.contains("error: This image is 64×64."), "{out}");
     assert!(out.contains("How: Scale it down"), "{out}");
 }
 
 /// 0 when nothing at warning level or worse was found, 1 when something was, 2 for a command line
-/// that can't be followed, which also removes results an earlier run left.
+/// that can't be followed or rules that can't be used, which also removes results an earlier run
+/// left.
 #[test]
 fn exit_codes_and_stale_results() {
     let dir = TempDir::new();
     dir.write("odd.png", &rgb8(30, 30));
-    dir.write(
-        "info.json",
-        br#"{ "version": 1, "profile": { "rules": {
-              "texture.power_of_two": { "severity": "info" } } } }"#,
+    write_rules(
+        &dir,
+        &["**"],
+        json!([]),
+        &textures(
+            json!({ "texture.power_of_two": { "severity": "info" } }),
+            json!([]),
+        ),
     );
+    let rules = ["--rules", "rules/rules.json"];
     let output = fire_cli(
         dir.path(),
-        &[
-            "check",
-            "odd.png",
-            "--profile",
-            "info.json",
-            "--results",
-            "r.json",
-        ],
+        &[&["check", "odd.png", "--results", "r.json"][..], &rules].concat(),
     );
     assert_eq!(
         code(&output),
         0,
-        "an info-level finding doesn't fail the run"
+        "an info-level finding doesn't fail the run: {}",
+        stdout(&output)
     );
     let results = Results::read(&dir.path().join("r.json")).unwrap();
     assert_eq!(rules_of(&results, "odd.png"), ["texture.power_of_two"]);
+    // No type: the category's defaults, said as such.
+    assert!(
+        stdout(&output).contains("No type takes it, so Textures' defaults apply"),
+        "{}",
+        stdout(&output)
+    );
 
     let refused = fire_cli(
         dir.path(),
@@ -377,6 +467,42 @@ fn exit_codes_and_stale_results() {
     assert_eq!(code(&fire_cli(dir.path(), &[])), 2);
     assert_eq!(code(&fire_cli(dir.path(), &["--version"])), 0);
     assert_eq!(code(&fire_cli(dir.path(), &["--help"])), 0);
+    assert_eq!(
+        code(&fire_cli(
+            dir.path(),
+            &["check", "odd.png", "--progress-bar", "off"]
+        )),
+        0
+    );
+}
+
+/// Rules with an error are refused whole: nothing is checked, and the run says why.
+#[test]
+fn rules_with_an_error_are_refused() {
+    let dir = TempDir::new();
+    dir.write("odd.png", &rgb8(30, 30));
+    let mut file = textures(json!({}), json!([]));
+    file["defaults"]["texture.max_sise"] = json!({ "severity": "error" });
+    write_rules(&dir, &["**"], json!([]), &file);
+    let output = fire_cli(
+        dir.path(),
+        &[
+            "check",
+            "odd.png",
+            "--rules",
+            "rules/rules.json",
+            "--results",
+            "r.json",
+        ],
+    );
+    assert_eq!(code(&output), 2, "{}", stdout(&output));
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        said.contains("they have errors, so nothing was checked"),
+        "{said}"
+    );
+    assert!(said.contains("texture.max_sise"), "{said}");
+    assert!(!dir.path().join("r.json").exists());
 }
 
 #[test]
@@ -408,7 +534,7 @@ fn info_says_what_the_decoder_sees() {
     assert_eq!(code(&fire_cli(dir.path(), &["info", "missing.png"])), 1);
 }
 
-// --- --staged, with rules.json --------------------------------------------------------------------
+// --- --staged, with rules ------------------------------------------------------------------------
 
 /// Runs git in `dir`, failing the test if it fails.
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -439,46 +565,32 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// A project on `main` with its rules in `rules/`: textures go to fire-cli, models to
-/// review3d-cli; `T_*_N` is a normal map, `T_*` any other texture; `main` is production.
+/// review3d-cli; `T_*_N` is a Normal map (enforced, with an opaque alpha an error), `T_*` any
+/// other Texture (at most 100 pixels a side); only `Assets/` is checked, and `Assets/Plugins`
+/// is skipped.
 fn project() -> TempDir {
     let dir = TempDir::new();
     git(dir.path(), &["init", "-q", "-b", "main"]);
-    dir.write(
-        "rules/rules.json",
-        br#"{
-          "version": 1, "mode": "advise",
-          "stages": ["prototype", "production"], "stage": "prototype",
-          "branches": [{ "pattern": "main", "stage": "production" }],
-          "requires": { "fire-cli": "0.1.0" },
-          "types": {
-            "texture": { "tool": "fire-cli", "extensions": ["png", "tga", "psd"] },
-            "model": { "tool": "review3d-cli", "extensions": ["fbx"] }
-          },
-          "profiles": [
-            { "id": "normal-map", "type": "texture", "label": "Normal map",
-              "names": ["T_*_N"], "rules": { "*": "textures/normal.json" } },
-            { "id": "texture", "type": "texture", "label": "Texture",
-              "names": ["T_*"], "rules": { "*": "textures/texture.json" } }
-          ]
-        }"#,
-    );
-    dir.write(
-        "rules/textures/normal.json",
-        br#"{ "version": 1, "profile": { "name": "Normal map", "rules": {
-              "texture.unused_alpha": { "severity": "error" } } } }"#,
-    );
-    dir.write(
-        "rules/textures/texture.json",
-        br#"{ "version": 1, "profile": { "name": "Texture", "rules": {
-              "texture.max_size": { "params": { "max": 100 } } } } }"#,
-    );
+    let types = json!([
+        { "name": "Normal map", "mode": "enforce",
+          "conditions": [{ "attribute": "name", "operator": "matches", "values": ["T_*_N"] }],
+          "changes": { "texture.unused_alpha": { "severity": "error" } } },
+        { "name": "Texture",
+          "conditions": [{ "attribute": "name", "operator": "starts_with", "values": ["T_"] }],
+          "changes": { "texture.max_size": { "severity": "error", "params": { "max": 100 } } } }
+    ]);
+    let skip = json!([{
+        "label": "Third-party",
+        "conditions": [{ "attribute": "folder", "operator": "in", "values": ["Assets/Plugins"] }]
+    }]);
+    write_rules(&dir, &["Assets/**"], skip, &textures(json!({}), types));
     dir.write("README.md", b"a project");
     git(dir.path(), &["add", "."]);
     git(dir.path(), &["commit", "-q", "--no-verify", "-m", "rules"]);
     dir
 }
 
-/// The staged images are resolved by asset-rules, checked as staged, and cached: the second run
+/// The staged images are matched by asset-rules, checked as staged, and cached: the second run
 /// reads every file from the cache and gives the same results.
 #[test]
 fn staged_images_are_checked_as_staged_and_cached() {
@@ -489,7 +601,7 @@ fn staged_images_are_checked_as_staged_and_cached() {
     dir.write("Assets/SM_Rock.fbx", b"a model");
     dir.write("Assets/notes.txt", b"not an asset");
     git(dir.path(), &["add", "Assets"]);
-    // Changed after staging, past texture.json's limit: the staged 64×64 is what must be checked.
+    // Changed after staging, past Texture's limit: the staged 64×64 is what must be checked.
     dir.write("Assets/T_Crate_D.png", &rgb8(400, 400));
 
     let args = [
@@ -516,31 +628,41 @@ fn staged_images_are_checked_as_staged_and_cached() {
         "only this tool's files: not the model, not the text file"
     );
     let normal = entry(&results, "Assets/T_Crate_N.png");
-    assert_eq!(normal.profile.as_deref(), Some("normal-map"));
-    assert_eq!(normal.stage.as_deref(), Some("production"));
-    assert_eq!(normal.stage_from, Some(StageFrom::Branch));
+    assert_eq!(normal.kind.as_deref(), Some("Normal map"));
+    assert_eq!(normal.mode, Some(Mode::Enforce));
+    assert_eq!(normal.also_matches, ["Texture"]);
     assert_eq!(
         rules_of(&results, "Assets/T_Crate_N.png"),
         ["texture.unused_alpha"]
     );
-    assert_eq!(
-        entry(&results, "Assets/T_Crate_D.png").profile.as_deref(),
-        Some("texture")
-    );
+    let diffuse = entry(&results, "Assets/T_Crate_D.png");
+    assert_eq!(diffuse.kind.as_deref(), Some("Texture"));
+    assert_eq!(diffuse.mode, Some(Mode::Advise));
     assert!(
-        rules_of(&results, "Assets/T_Crate_D.png").is_empty(),
+        diffuse.findings.is_empty(),
         "the staged content was checked, not the working file"
     );
-    assert_eq!(
-        rules_of(&results, "Assets/ComfyUI_00042_.png"),
-        ["file.no_profile"]
-    );
+    // No type takes it: the category's defaults, which find nothing in it.
+    let generated = entry(&results, "Assets/ComfyUI_00042_.png");
+    assert_eq!(generated.kind, None);
+    assert!(generated.findings.is_empty());
     assert_eq!(results.context.branch.as_deref(), Some("main"));
+    let out = stdout(&first);
+    assert!(
+        out.contains(
+            "Checked as Normal map (Enforce: an error stops the commit): name matches \"T_*_N\""
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("It also meets Texture, but the first type wins."),
+        "{out}"
+    );
 
     let second = fire_cli(dir.path(), &args);
     assert_eq!(code(&second), 1);
     let cached = stdout(&second).matches("from the cache").count();
-    assert_eq!(cached, 2, "{}", stdout(&second));
+    assert_eq!(cached, 3, "{}", stdout(&second));
     let again = Results::read(&results_path).unwrap();
     assert_eq!(again.files, results.files);
 }
@@ -550,7 +672,7 @@ fn rules_check_and_explain() {
     let dir = project();
     let check = fire_cli(dir.path(), &["rules", "check", "rules/rules.json"]);
     assert_eq!(code(&check), 0, "{}", stdout(&check));
-    assert!(stdout(&check).contains("no problems"));
+    assert!(stdout(&check).contains("No problems."));
 
     let explain = fire_cli(
         dir.path(),
@@ -563,51 +685,35 @@ fn rules_check_and_explain() {
         ],
     );
     assert_eq!(code(&explain), 0);
-    assert!(
-        stdout(&explain).contains("normal-map"),
-        "{}",
-        stdout(&explain)
-    );
+    let out = stdout(&explain);
+    assert!(out.contains("Type: Normal map"), "{out}");
+    assert!(out.contains("Mode: Enforce, the type's own"), "{out}");
 
     dir.write("bad.json", b"{ \"version\": 1 }");
     assert_eq!(
         code(&fire_cli(dir.path(), &["rules", "check", "bad.json"])),
-        1
+        2
     );
 
-    // The texture rules files are read against fire-cli's catalog.
-    dir.write(
-        "rules/textures/normal.json",
-        br#"{ "version": 1, "profile": { "name": "Normal map", "rules": {
-              "texture.unused_alpha": { "severity": "error" },
-              "texture.max_sise": { "params": { "max": 1024 } } } } }"#,
-    );
+    // The category files are read against fire-cli's catalog.
+    let mut file = textures(json!({}), json!([]));
+    file["defaults"]["texture.max_sise"] = json!({ "params": { "max": 1024 } });
+    write_rules(&dir, &["Assets/**"], json!([]), &file);
     let check = fire_cli(dir.path(), &["rules", "check", "rules/rules.json"]);
-    assert_eq!(code(&check), 1, "{}", stdout(&check));
+    assert_eq!(code(&check), 2, "{}", stdout(&check));
     assert!(
         stdout(&check).contains(
-            r#"error: textures/normal.json rules["texture.max_sise"]: fire-cli has no rule "texture.max_sise""#
+            r#"error: categories/textures.json: defaults.texture.max_sise: fire-cli has no rule "texture.max_sise" for Textures"#
         ),
         "{}",
         stdout(&check)
     );
 }
 
-/// `rules.json` version 2: files outside `check`, or matching `skip`, aren't checked or reported.
+/// Files outside Check, or that a Skip entry takes, aren't checked or reported.
 #[test]
 fn files_the_rules_skip_are_left_out() {
     let dir = project();
-    let rules = std::fs::read_to_string(dir.path().join("rules/rules.json")).unwrap();
-    let rules = rules
-        .replacen("\"version\": 1,", "\"version\": 2,", 1)
-        .replacen(
-            "\"types\":",
-            r#""check": ["Assets/**"],
-          "skip": [{ "label": "Third-party", "paths": ["Assets/Plugins/**"] }],
-          "types":"#,
-            1,
-        );
-    dir.write("rules/rules.json", rules.as_bytes());
     dir.write("Assets/T_Crate_D.png", &rgb8(400, 400));
     dir.write("Assets/Plugins/T_Lib_D.png", &rgb8(400, 400));
     dir.write("Docs/T_Diagram_D.png", &rgb8(400, 400));
@@ -656,9 +762,10 @@ fn rules_catalog_prints_every_rule() {
     let dir = TempDir::new();
     let output = fire_cli(dir.path(), &["rules", "catalog"]);
     assert_eq!(code(&output), 0);
-    let catalog = asset_rules::catalog::Catalog::from_json(&stdout(&output)).expect("its JSON");
+    let catalog = Catalog::from_json(&stdout(&output)).expect("its JSON");
     assert_eq!(catalog.tool, "fire-cli");
     assert_eq!(catalog.version.as_deref(), Some(env!("FIRE_VERSION")));
+    assert_eq!(catalog.categories[0].id, "textures");
     assert_eq!(catalog.rules.len(), 14);
     assert!(catalog.check(catalog.version.as_deref()).is_empty());
 }
