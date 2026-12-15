@@ -1,15 +1,15 @@
 # fire-cli
 
-`fire-cli` is Asset Check's image checker. It checks images against a technical artist's rules and
-says, in plain language, what is wrong, why it matters and how to fix it. It reads images with
-fire-decode, Fire's own decoder, so it sees exactly what the viewer sees. It is a console program
-shipped beside the viewer, built for the Asset Check `pre-commit` hook, the Fork command, CI and
-Launcher tools; `review3d-cli` is its counterpart for models.
+`fire-cli` is Asset Check's checker for the Textures category. It checks images against a
+technical artist's rules and says, in plain language, what is wrong, why it matters and how to fix
+it. It reads images with fire-decode, Fire's own decoder, so it sees exactly what the viewer sees.
+It is a console program shipped beside the viewer, built for the Asset Check `pre-commit` hook, the
+Fork command, CI and Launcher tools; `review3d-cli` is its counterpart for models.
 
 ```text
-fire-cli check <files>... [--rules <rules.json> | --profile <file>] [--results <file>]
-fire-cli check --staged [--rules <rules.json> | --profile <file>] [--results <file>]
-fire-cli check --files-from <list> [--rules <rules.json> | --profile <file>] [--results <file>]
+fire-cli check <files>... [--rules <rules.json>] [--results <file>]
+fire-cli check --staged [--rules <rules.json>] [--results <file>]
+fire-cli check --files-from <list> [--rules <rules.json>] [--results <file>]
 fire-cli info <files>...
 fire-cli rules check <rules.json>
 fire-cli rules explain <files>... --rules <rules.json>
@@ -34,14 +34,18 @@ Asset Check doesn't use the PATH either way: its setup records where fire-cli is
 
 ## The contract
 
-`review3d-cli`'s contract, so a tool that drives one drives the other the same way.
+Every checker's contract (Lookout's `docs/CHECKERS.md`), so a tool that drives one drives the
+others the same way.
 
 - **Long options only, no prompts, no standard input.** Nothing ever waits for an answer.
 - **Exit status 0**: nothing at warning level or worse was found.
-- **Exit status 1**: something at warning level or worse was found, a file couldn't be checked, the
-  rules couldn't be read, or the results couldn't be written. Info-level findings never fail a run.
+- **Exit status 1**: something at warning level or worse was found, a file couldn't be checked, or
+  the results couldn't be written. Info-level findings never fail a run.
 - **Exit status 2**: the command line couldn't be followed (an unknown option, an option with no
-  value, no images given, `--rules` with `--profile`). Nothing ran and no results were written.
+  value, no images given), or the rules can't be used (they can't be read, or they have an error).
+  Nothing was checked.
+- **`--progress-bar auto|on|off`** is taken by every command, as every checker's is. fire-cli says
+  each image on its own line, so it draws no bar whatever it's given.
 - **`--results <file>`** writes Asset Check's results (below). Results an earlier run left at that
   path are removed first, on a refused command line too, so after any run the file is this run's
   or is not there.
@@ -57,20 +61,18 @@ Asset Check doesn't use the PATH either way: its setup records where fire-cli is
 
 ```text
 fire-cli check --staged --rules rules/rules.json --results .git/asset-check/results-fire-cli.json
-fire-cli check T_Crate_D.png T_Crate_N.png --profile rules/textures/prop.json
+fire-cli check T_Crate_D.png T_Crate_N.png
 fire-cli check --files-from changed.txt --rules rules/rules.json
 ```
 
 | Option | |
 |---|---|
-| `--rules <rules.json>` | Asset Check's rules. Each image's type, profile and stage come from its name, its folder and the branch, through the `asset-rules` crate, so `review3d-cli` resolves every file the same way. |
-| `--profile <file>` | One texture rules file (below) for every image. |
+| `--rules <rules.json>` | Asset Check's rules (Lookout's rules format 3: `rules.json` and its category files). Each image's category comes from its extension, then its type from its name and folder, and so its settings and mode, through the `asset-rules` crate, so every checker sorts every file the same way. |
 | `--staged` | The images staged for the next commit in the repository the current folder is in, checked as staged. Takes no files and no `--files-from`. |
 | `--files-from <list>` | A file listing images, one per line. Windows limits a command line to about 32,000 characters, which a big commit can exceed. |
 | `--results <file>` | Write Asset Check's results to this file. Its folder is created if needed. |
 
-With neither `--rules` nor `--profile`, Fire's built-in defaults apply: every rule at its default
-(below).
+Without `--rules`, the catalog's defaults apply: every rule at its default (below).
 
 **How images are read.** At full size, never downscaled, and with no colour-profile conversion, so
 the alpha scan sees every pixel as stored and the colour-profile test sees the profile the file
@@ -80,90 +82,57 @@ PNGs and TGAs (146 MB) measured 0.3 s, and 0.13 s from the cache, on a 24-core P
 
 **With `--rules`:**
 
-- A file whose type belongs to another tool (a `.fbx` is `review3d-cli`'s), or whose extension no
-  type lists, is left out: not checked and not in the results. So is a file a version-2 `rules.json`
-  leaves out with `check` or `skip`. A file named on the command line gets a line saying why; a
-  staged one is passed over silently.
-- A file of this tool's type whose name matches no profile gets the `file.no_profile` finding: a
-  warning, or an error in enforce mode, whose "how" lists the name patterns that would match.
-- Each texture rules file is read once per run, however many images use it.
+- Rules with an error (what `rules check` calls one) are refused whole: nothing is checked, the
+  errors are listed on standard error, and the exit status is 2.
+- A file in a category another checker provides (a `.fbx` is `review3d-cli`'s), or whose extension
+  no category takes, is left out: not checked and not in the results. So is a file outside Check,
+  or one a Skip entry takes. A file named on the command line gets a line saying why; a staged one
+  is passed over silently.
+- A file gets the first type whose conditions all hold, and that type's settings: the category's
+  defaults with the type's changes. A file no type takes gets the defaults.
+- Each type's settings are worked out once per run, however many images have that type.
 
 **With `--staged`:**
 
-- With `--rules`, the rules' types decide which staged files are this tool's. Without, every staged
-  file with an extension Fire opens is checked.
+- With `--rules`, the rules' categories decide which staged files are this tool's. Without, every
+  staged file with an extension Fire opens is checked.
 - The index is read the way git itself reads it, `GIT_INDEX_FILE` included, so inside a
   `pre-commit` hook for `git commit <paths>` it is the commit's own index.
 - An image with no unstaged changes is read in place. One changed again after staging is read from
   a temporary copy of what is staged; for a Git LFS file, from its object in `.git/lfs/objects/`.
 - With `--rules`, each image's result is cached in `.git/asset-check/cache/`, keyed on the staged
-  content, the texture rules file that applied, this tool's version and the stage. Checking the same
-  commit again is all but instant (the git commands are most of what is left), and the Fork command
-  "Check staged files" fills the cache the hook then reads. Entries unused for 30 days are removed.
+  content, its path, the rules and this tool's version. Checking the same commit again is all but
+  instant (the git commands are most of what is left), and the Fork command "Check staged files"
+  fills the cache the hook then reads. Entries unused for 30 days are removed.
 
-Each image's lines name the profile and stage it was checked as, then each finding, worst first,
-with how to fix it:
+Each image's lines say the type it was checked as and why, or that it gets the defaults, then each
+finding, worst first, with how to fix it:
 
 ```text
 Checking 3 images against rules/rules.json
 [1/3] Assets/Art/T_Crate_D.png
-  Checked as Prop texture (prop-texture), production stage, from the branch
+  Checked as Prop texture: name starts with "T_"; folder is in "Assets/Art/Props"
   error: This image is 4096×4096. The most allowed is 2048×2048.
     How: Scale it down so neither side is more than 2048 pixels: in Photoshop, Image > Image Size. Then save it again.
 [2/3] Assets/Art/T_Crate_N.png
-  Checked as Normal map (normal-map), production stage, from the branch
+  Checked as Normal map (Enforce: an error stops the commit): name ends with "_N"
+  It also meets Prop texture, but the first type wins.
   No problems found.
 [3/3] Assets/Art/ComfyUI_00042_.png
-  warning: "ComfyUI_00042_" doesn't match the name of any texture type.
-    How: Rename the file so its name, without the extension, matches one of these (* stands for any text): T_*_N (Normal map), T_* (Texture).
-3 images checked: 1 error, 1 warning.
+  No type takes it, so Textures' defaults apply
+  No problems found.
+3 images checked: 1 error.
 ```
-
-## Texture rules files
-
-The rules file a profile names in `rules.json` (and the file `--profile` takes) uses
-`review3d-cli`'s profile envelope:
-
-```json
-{
-  "version": 1,
-  "generator": "hand-written",
-  "profile": {
-    "name": "Prop texture (production)",
-    "rules": {
-      "texture.max_size":     { "severity": "error", "params": { "max": 2048 },
-                                "note": "Quest budget for props." },
-      "texture.power_of_two": { "severity": "error" },
-      "texture.unused_alpha": {},
-      "texture.format":       { "params": { "allowed": ["png", "tga", "psd"] } }
-    }
-  }
-}
-```
-
-It is read leniently, since these files are written by hand, as asset-rules reads rules files for
-both checkers:
-
-- A rule listed is on, unless it says `"enabled": false`.
-- Whatever a rule leaves out (`severity`, any parameter) is its default. A parameter value the rule
-  can't take (`"max": "big"`, `"min": 0`) keeps its default too.
-- A rule whose settings can't be read (`"severity": "catastrophic"`) takes its defaults whole.
-- A rule this tool doesn't have is passed over. Everything passed over is listed on standard error,
-  under one line naming the file, so a misspelt id is noticed; `rules check` lists the same as
-  errors.
-- A rule the file doesn't list takes its default. Only the rules about something Unity gets
-  wrong whatever the team's policy are on by default: `texture.format`, `texture.psd_composite` and
-  `texture.color_profile`. Every other rule is off until a file lists it.
-- `note` is the technical artist's note, shown under the tool's own text.
-- A `version` other than 1 is refused: the file is newer than this tool.
 
 ## The rules
 
-Every rule, with its parameters, defaults and texts, is defined in `rules-catalog.toml` at the
-repository root (asset-rules' catalog format; see `asset-rules` and the rules repo's
-`docs/rule-editor-plan.md`). The build checks the catalog and generates the code that refers to
-rules from it, so a rule added there fails the build until its check exists in
-`crates/fire-cli/src/checks.rs`. `fire-cli rules catalog` prints it. In short:
+Every rule, with its rule set, one-line description, parameters, defaults and texts, is defined in
+`rules-catalog.toml` at the repository root, with the category fire-cli provides (Textures) and the
+formats it reads (asset-rules' catalog format 2; see Lookout's `docs/CHECKERS.md`). The build
+checks the catalog and generates the code that refers to rules from it, so a rule added there fails
+the build until its check exists in `crates/fire-cli/src/checks.rs`. `fire-cli rules catalog`
+prints it. Only the rules about something Unity gets wrong whatever the team's policy are on by
+default; a project's rules set every rule for itself, in its Textures defaults. In short:
 
 | Rule | Finds | Parameters (default) | Default |
 |---|---|---|---|
@@ -214,42 +183,47 @@ Exit status 1 if a file couldn't be read.
 
 ## rules check, rules explain and rules catalog
 
-For the technical artist who writes `rules.json` and the rules files. `check` and `explain` are the
-`asset-rules` crate's own, so `review3d-cli rules ...` says the same thing about the same file.
+For the technical artist who writes the rules. `check` and `explain` are the `asset-rules` crate's
+own, so `review3d-cli rules ...` says the same thing about the same rules and the same file.
 
-- **`rules check <rules.json>`** lists the problems in a configuration: an unknown type, stage or
-  tool, a stage with no rules file, a rules file that doesn't exist, an invalid pattern, a profile
-  that can never match, duplicate ids, and a tool older than `requires` asks for. It also reads each
-  texture rules file the configuration names against fire-cli's catalog: a rule fire-cli doesn't
-  have, a parameter of the wrong kind or out of range, or a field it doesn't know is an error
-  (`review3d-cli` checks the model rules files). Exit status 1 on any problem, warnings included,
-  so a CI step that runs it stops on one.
-- **`rules explain <files>... --rules <rules.json>`** says, for each file, which type, profile,
-  stage and rules file apply and why: every profile tried and why it did or didn't match, and where
-  the stage came from. Files are resolved against the repository the current folder is in, and its
-  branch.
-- **`rules catalog`** prints fire-cli's rules catalog as JSON, with its version, for Rule Editor:
-  every rule, its category, parameters, defaults and texts.
+- **`rules check <rules.json>`** lists the problems in the rules, as Lookout's `docs/FORMAT.md`
+  lists them, each with the file and where in it: errors (which make every checker refuse the
+  rules) and warnings. It reads the categories fire-cli checks against fire-cli's catalog: a rule
+  fire-cli doesn't have, a parameter of the wrong kind or out of range, a format it can't read.
+  Exit status 2 on an error, 1 on a warning or a tool older than `requires` asks for, 0 with
+  neither.
+- **`rules explain <files>... --rules <rules.json>`** says, for each file, how it's checked: its
+  category, whether Check or a Skip entry leaves it out, every type tried in order and the
+  condition that decided it, the later types it also meets, and its mode. Files are matched
+  against the repository the current folder is in.
+- **`rules catalog`** prints fire-cli's rules catalog as JSON, with its version, for Lookout: the
+  category it provides, and every rule, its rule set, description, parameters, defaults and texts.
 
 ## Results
 
-`--results` writes `asset-check.results` version 1, the format both checkers write, defined and
+`--results` writes `asset-check.results` version 2, the format every checker writes, defined and
 written by the `asset-rules` crate. The Launcher's Asset Check window, the Unity tool and CI all read
 it.
 
 ```json
 {
   "schema": "asset-check.results",
-  "version": 1,
-  "tool": { "name": "fire-cli", "version": "0.7.0" },
+  "version": 2,
+  "tool": { "name": "fire-cli", "version": "0.10.0" },
   "rules": { "commit": "1a2b3c4", "digest": "sha256:…" },
-  "context": { "branch": "main", "mode": "advise" },
+  "context": { "branch": "main" },
   "findings": [],
   "files": [
     {
-      "path": "Assets/Art/T_Crate_D.png",
-      "type": "texture", "profile": "prop-texture", "profile_label": "Prop texture",
-      "stage": "production", "stage_from": "branch",
+      "path": "Assets/Art/Props/T_Crate_D.png",
+      "category": "textures",
+      "type": "Prop texture",
+      "matched": [
+        { "attribute": "name", "operator": "starts_with", "values": ["T_"], "tested": "T_Crate_D" },
+        { "attribute": "folder", "operator": "in", "values": ["Assets/Art/Props"], "tested": "Assets/Art/Props" }
+      ],
+      "also_matches": [],
+      "mode": "advise",
       "status": "checked", "problem": null,
       "findings": [
         {
@@ -268,11 +242,14 @@ it.
 ```
 
 - **`path`** is repository-relative with `/` separators; outside a repository, the path as given.
+- **`type`** is the type's name, or `null` for a file no type takes, which gets the defaults;
+  **`matched`** is why it got its type, and **`also_matches`** the later types it also meets.
+- **`mode`** is the file's: its type's, else its category's, else the project's. The Asset Check
+  window offers Commit anyway unless an Error finding is in a file whose mode is `enforce`.
 - **`status`** is `checked`, or `unreadable` with `problem` saying why (a file that isn't an image
-  Fire can read, a texture rules file that can't be read, staged content that can't be read).
-- **The top-level `findings`** are about the run rather than one file: `tool.too_old` when
-  `rules.json` asks for a newer `fire-cli`.
-- **Without `--rules`**, each file's `type` is `texture`, `profile` is the `--profile` path as given
-  (or `default` for the built-in defaults), `profile_label` is the rules file's `name`, `stage` is
-  `null`, `rules.digest` is the digest of the rules used, and `mode` is `advise`.
+  Fire can read, staged content that can't be read).
+- **The top-level `findings`** are about the run rather than one file: `tool.too_old` when the rules
+  ask for a newer `fire-cli`.
+- **Without `--rules`**, each file's `category` is `textures`, `type` is `null`, `mode` is
+  `advise`, and `rules.digest` is the digest of the catalog's defaults.
 - **`fix`** is always `null`: automatic fixes come later.
