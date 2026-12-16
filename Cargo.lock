@@ -117,6 +117,7 @@ checksum = "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
 [[package]]
 name = "asset-rules"
 version = "0.3.0"
+source = "git+https://github.com/psmyles/asset-rules?tag=v0.3.0#ec17d5d10c4cc8eaaf98036b976e4e6909712458"
 dependencies = [
  "globset",
  "serde",

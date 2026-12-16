@@ -179,14 +179,14 @@ rule on, only the two wording fixes differ (6 findings).
 
 It depends on asset-rules `v0.2.0`, tagged 5 November 2026; `v0.2.1` since 6 November, which names 3D Review's checker `review3d-cli`.
 
-### A4. Rules format 3 - in progress, on branch `rules-format-3`
+### A4. Rules format 3 - done
 
 Phase 2 of Lookout's build plan (psmyles/lookout, `docs/PLAN.md`), which replaces A2's rules files
 and `--profile`, and A3's catalog format: `rules-catalog.toml` is catalog format 2 (the Textures
 category, rule sets, a description per rule, `{on, severity}` defaults, the viewer), and
 `fire-cli check` reads rules format 3 (`rules.json` and its category files) and writes results
-version 2. asset-rules is a path dependency, `../asset-rules` on its `format-3` branch, until 0.3.0
-is tagged. [`docs/cli.md`](cli.md) is up to date with it. Fire becomes 0.10.0.
+version 2. It depends on asset-rules `v0.3.0`, tagged 16 December 2026. [`docs/cli.md`](cli.md)
+is up to date with it. Fire becomes 0.10.0.
 
 ## B. The fire-decode migration: fire's side, after A
 

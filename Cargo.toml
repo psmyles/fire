@@ -100,9 +100,10 @@ serde_json = "1"
 # --- Asset Check (fire-cli) ---
 # How a file is checked (rules format 3, matching), the catalog and results formats, the git
 # helpers and the cache, shared with 3D Review's `review3d-cli` so every checker answers the same
-# way. By path, from a checkout beside this one on its `format-3` branch, until asset-rules 0.3.0
-# is tagged; then by tag again (Lookout's docs/PLAN.md, phase 6).
-asset-rules = { path = "../asset-rules" }
+# way. Used by tag; to build against an unreleased checkout, patch it for one command, as
+# fire-decode is below:
+# `--config 'patch."https://github.com/psmyles/asset-rules".asset-rules.path="../asset-rules"'`.
+asset-rules = { git = "https://github.com/psmyles/asset-rules", tag = "v0.3.0" }
 # Byte-string search for generation metadata in XMP. Already in the build through `globset`.
 memchr = "2"
 # The digest results record for fire-cli's built-in rules. The version and features asset-rules
