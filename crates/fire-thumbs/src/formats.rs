@@ -249,10 +249,7 @@ mod tests {
             .iter()
             .map(|(none, id, _)| (*none, id.as_str()))
             .collect();
-        let table: Vec<(bool, &str)> = GROUPS
-            .iter()
-            .map(|g| (g.windows_has_none, g.id))
-            .collect();
+        let table: Vec<(bool, &str)> = GROUPS.iter().map(|g| (g.windows_has_none, g.id)).collect();
         assert_eq!(
             script, table,
             "installer/fire.iss's ListThumbFormats differs from formats::GROUPS (column, id \
